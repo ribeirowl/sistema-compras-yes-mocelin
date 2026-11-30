@@ -164,10 +164,23 @@ function SolicitacaoDetailModal({ req, users, caps, userName, priceMap, onClose,
 export default function SolicitacoesTab({ purchaseRequests, onUpdateRequests, caps, purchaseHistory, onUpdateHistory, priceMap, userName, users, orders }) {
   const [filter,    setFilter]    = useState('PENDENTE')
   const [detailReq, setDetailReq] = useState(null)
+  const [busca,     setBusca]     = useState('')
 
-  const visible = purchaseRequests
+  // Busca: código, descrição, quem pediu, observação, resposta, cidade, tipo e data (todas as palavras)
+  const CIDADE = { BELTRAO:'beltrao', TOLEDO:'toledo', DV:'dois vizinhos' }
+  const TIPO   = { VENDA_CASADA:'venda casada', PROJETO:'projeto' }
+  const palavras = normStr(busca).split(/\s+/).filter(Boolean)
+  const bateBusca = r => {
+    if (!palavras.length) return true
+    const alvo = normStr([r.code, r.description, r.createdBy, r.observation, r.response,
+      CIDADE[r.cityGroup] || r.cityGroup, TIPO[r.tipo] || 'estoque', fmtDate(r.createdAt), r.status].join(' '))
+    return palavras.every(p => alvo.includes(p))
+  }
+  const achadas = purchaseRequests.filter(bateBusca)
+  const visible = achadas
     .filter(r=>filter===''||r.status===filter)
     .sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt))
+  const emOutrosStatus = filter !== '' && palavras.length ? achadas.length - visible.length : 0
 
   const saveRequest = (updatedReq, newStatus) => {
     const reqs = purchaseRequests.map(r => r.id === updatedReq.id ? updatedReq : r)
@@ -213,15 +226,29 @@ export default function SolicitacoesTab({ purchaseRequests, onUpdateRequests, ca
           <h2 className="page-title">Solicitações de Compra</h2>
           <p className="page-subtitle">{purchaseRequests.filter(r=>r.status==='PENDENTE').length} pendente(s)</p>
         </div>
-        <div style={{display:'flex',gap:6}}>
+        <div style={{display:'flex',gap:6,alignItems:'center',flexWrap:'wrap'}}>
+          <div style={{position:'relative'}}>
+            <input className="filter-search" style={{minWidth:240,paddingRight:busca?26:undefined}} type="search"
+              placeholder="🔍 Buscar código, produto, vendedor..." value={busca}
+              onChange={e=>setBusca(e.target.value)} autoComplete="off"/>
+            {busca && <button className="btn btn-sm btn-ghost" title="Limpar busca" onClick={()=>setBusca('')}
+              style={{position:'absolute',right:2,top:'50%',transform:'translateY(-50%)',padding:'0 6px',minHeight:0}}>✕</button>}
+          </div>
           {['','PENDENTE','APROVADO','RECUSADO'].map(s=>(
             <button key={s} className={`btn btn-sm ${filter===s?'btn-yellow':'btn-ghost'}`}
               onClick={()=>setFilter(s)}>{s||'Todas'}</button>
           ))}
         </div>
       </div>
+      {emOutrosStatus > 0 && (
+        <div style={{display:'flex',alignItems:'center',gap:8,margin:'0 0 10px',padding:'8px 12px',fontSize:13,
+          background:'var(--info-bg)',border:'1px solid var(--info)',borderRadius:'var(--r)',color:'var(--info)'}}>
+          <span>{emOutrosStatus} solicitação(ões) com “{busca.trim()}” em outros status.</span>
+          <button className="btn btn-sm btn-ghost" onClick={()=>setFilter('')}>Ver todas</button>
+        </div>
+      )}
       {visible.length===0
-        ?<div className="table-empty"><div className="table-empty-icon">📋</div><p>Nenhuma solicitação.</p></div>
+        ?<div className="table-empty"><div className="table-empty-icon">📋</div><p>{palavras.length ? `Nenhuma solicitação encontrada para “${busca.trim()}”.` : 'Nenhuma solicitação.'}</p></div>
         :(
           <div className="table-scroll">
             <table className="product-table">
