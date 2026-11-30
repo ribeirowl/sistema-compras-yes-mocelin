@@ -113,7 +113,7 @@ function TransitPanel({ orders, caps }) {
                     <td className="num">{o.qty}</td>
                     {caps.seePrices && <td className="num">{o.pv>0?fmtBRL((o.qty||0)*(o.pv||0)):'—'}</td>}
                     <td style={{whiteSpace:'nowrap',fontFamily:'var(--mono)',fontSize:10,color:'var(--accent)'}}>{o.pedidoParceiro||'—'}</td>
-                    <td style={{whiteSpace:'nowrap',fontFamily:'var(--mono)',fontSize:10,color:'var(--info)',fontWeight:700}}>{fmtDate(o.arrivalDate)}</td>
+                    <td style={{whiteSpace:'nowrap',fontFamily:'var(--mono)',fontSize:10,color:'var(--info)',fontWeight:700}}>{o.arrivalDate ? fmtDate(o.arrivalDate) : <span style={{color:'var(--muted)',fontWeight:400}}>Sem previsão</span>}</td>
                     <td>
                       {o.isProgrammed
                         ? <span style={{fontSize:10,color:'var(--info)',background:'var(--info-bg)',padding:'1px 6px',borderRadius:3,fontWeight:600}}>Programado</span>

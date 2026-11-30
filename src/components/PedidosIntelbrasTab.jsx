@@ -144,41 +144,37 @@ function parseCarteiraXlsx(file, fallbackLoja, ufOf) {
           const ufProd       = String(ufOf?.(cod) || '').toUpperCase()
           const diasUF       = UF_DAYS[ufProd] || UF_DAYS.SC
 
-          // Prioridade de data de chegada:
-          // 1. Data Saída Prevista + prazo da UF de origem (tabela de preços) — se produto ainda não saiu, é o mais confiável
-          // 2. Data Entrega Calculada futura — estimativa Intelbras (pode ser stale)
-          // 3. Data Desejada Cliente futura
-          // 4. Data Saída passada + prazo da UF de origem — produto já saiu, em trânsito
-          // 5. Data Entrega Calculada passada
-          // 6. Fallback: +14 dias úteis
+          // Previsão de chegada SÓ quando a Intelbras informa saída ou entrega:
+          // 1. Data Saída Prevista + prazo da UF de origem (tabela de preços)
+          // 2. Data Entrega Calculada
+          // Sem nenhuma das duas ("-" no portal, qtd só em "Não Confirmada") → SEM previsão.
+          // Antes caía em "Data Desejada" ou "hoje + 14 dias úteis" e mostrava uma data inventada.
           let arrivalDate = null
-          if (saidaStr && saidaStr >= today) {
-            arrivalDate = addBizDays(saidaStr, diasUF).toISOString().slice(0,10)
-          } else if (entregaStr && entregaStr >= today) {
-            arrivalDate = entregaStr
-          } else if (desejadaStr && desejadaStr >= today) {
-            arrivalDate = desejadaStr
-          } else if (saidaStr) {
-            arrivalDate = addBizDays(saidaStr, diasUF).toISOString().slice(0,10)
-          } else if (entregaStr) {
-            arrivalDate = entregaStr
-          } else {
-            arrivalDate = addBizDays(today, 14).toISOString().slice(0,10)
-          }
+          if (saidaStr) arrivalDate = addBizDays(saidaStr, diasUF).toISOString().slice(0,10)
+          else if (entregaStr) arrivalDate = entregaStr
 
-          itens.push({
-            id:             `carteira_${pedido}_${cod}`,
+          // A parte "Não Confirmada" da linha não tem data mesmo quando a parte prevista tem:
+          // separa em dois itens (confirmado com previsão / não confirmado sem previsão).
+          const qtdNC = iQtdNC >= 0 ? (parseFloat(String(row[iQtdNC]||'0').replace(',','.')) || 0) : 0
+          const qtdConf = Math.max(0, qtdTot - qtdNC)
+          const partes = arrivalDate && qtdNC > 0 && qtdConf > 0
+            ? [{ qty: qtdConf, arrivalDate, suf: '' }, { qty: qtdNC, arrivalDate: null, suf: '_nc' }]
+            : [{ qty: qtdTot, arrivalDate: qtdConf > 0 ? arrivalDate : null, suf: '' }]
+
+          for (const p of partes) itens.push({
+            id:             `carteira_${pedido}_${cod}${p.suf}`,
             code:           cod,
             description:    desc,
             brand:          'Intelbras',
             cityGroup,
-            qty:            qtdTot,
+            qty:            p.qty,
             pv:             0,
             _pvCarteira:    pvCarteira,
             date:           lastDataPedido || today,
             availType:      'SEM_DISPONIBILIDADE',
             ufOrigem:       ufProd || 'SC',
-            arrivalDate,
+            arrivalDate:    p.arrivalDate,
+            semConfirmacao: !p.arrivalDate,
             isProgrammed,
             source:         'carteira',
             pedidoParceiro: pedido,
