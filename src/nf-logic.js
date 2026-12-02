@@ -2,12 +2,15 @@ import { normCnpj, UF_DAYS, DIAS_TOLERANCIA } from './constants.js'
 import { sb, sbFetchAll } from './supabase.js'
 import { addBizDays, todayStr } from './utils.js'
 
-// Ainda em trânsito? Mesma tolerância usada no resto do sistema (previsão + DIAS_TOLERANCIA dias úteis).
-// Antes o faturado saía da conta no exato dia em que a previsão vencia, mesmo sem ter chegado.
+// Janela em que a NF continua na lista de trânsito: previsão + DIAS_MAX_ATRASO dias úteis.
+// A decisão fina (já chegou ou não) é feita em rules.js: depois de previsão + DIAS_TOLERANCIA
+// a NF só sai da conta se houve entrada no ERP a partir da data da NF. Antes ela sumia em
+// previsão + 3 dias úteis mesmo sem ter chegado, e o item voltava para a sugestão.
+export const DIAS_MAX_ATRASO = 15
 const isoLocal = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`
 function emTransito(previsao) {
   if (!previsao) return false
-  return todayStr() <= isoLocal(addBizDays(String(previsao).slice(0,10), DIAS_TOLERANCIA))
+  return todayStr() <= isoLocal(addBizDays(String(previsao).slice(0,10), Math.max(DIAS_TOLERANCIA, DIAS_MAX_ATRASO)))
 }
 
 // Cache de pedidos Supabase para status dos vendedores (código__cityGroup → {status, previsao_entrega})

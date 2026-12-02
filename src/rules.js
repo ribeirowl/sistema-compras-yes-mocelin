@@ -95,7 +95,7 @@ export function lastEntryOf(code, cityGroup, rawItems) {
   if (!m) {
     m = new Map()
     for (const i of rawItems) {
-      if (!i.lastEntry) continue
+      if (!i.lastEntry || i.lastEntry < '2000') continue   // 1899-12-30 = data vazia do ERP
       const k = `${i.code}__${getCityGroup(i.empresa)}`
       if (i.lastEntry > (m.get(k)||'')) m.set(k, i.lastEntry)
     }
@@ -113,6 +113,7 @@ export function entradaApos(lastEntry, refDate, inclusive=false) {
 
 export function orderedInTransit(code, cityGroup, orders, ufOrigem, brand, lastEntry='', intelbras=true) {
   const now = Date.now()
+  if (lastEntry && lastEntry < '2000') lastEntry = ''   // 1899-12-30 = data vazia do ERP
   return orders
     .filter(o => o.code === code && o.cityGroup === cityGroup && !o.receivedAt)
     // Carteira/faturado NÃO usam a "DT Ult Compra": no ERP ela é uma data única do produto
@@ -126,7 +127,14 @@ export function orderedInTransit(code, cityGroup, orders, ufOrigem, brand, lastE
         if (o.source === 'carteira' || o.source === 'faturado') return false
         return (now - parseLocalDate(o.date).getTime()) / 86400000 < 30
       }
-      if (o.source === 'carteira' || o.source === 'faturado') {
+      if (o.source === 'faturado') {
+        // NF atrasada continua contando enquanto não houve entrada no ERP desde a emissão
+        // (DT Ult Compra anterior à NF = com certeza não chegou). A lista de trânsito já
+        // corta em previsão + 15 dias úteis (nf-logic.js).
+        if (!o.arrivalDate || !previsaoExpirada(o.arrivalDate)) return true
+        return !!lastEntry && !entradaApos(lastEntry, o.date, true) && !!o.date
+      }
+      if (o.source === 'carteira') {
         if (o.arrivalDate) return !previsaoExpirada(o.arrivalDate)
         return true
       }

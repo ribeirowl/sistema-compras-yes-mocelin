@@ -14,7 +14,7 @@ import { TabIcon, GroupIcon, Bell, UploadSimple, CaretDown, WarningCircle, Cloud
 import ErrorBoundary from './components/ErrorBoundary.jsx'
 import { readWb, parseStockReport, parsePriceTable } from './parsers.js'
 import { prioridadesCompra } from './analise/indicadores.js'
-import { applyRules, comSubsManuais, consolidateRawItems, previsaoAntesFaturar, isIntelbrasItem, isIntelbrasBrand } from './rules.js'
+import { applyRules, comSubsManuais, consolidateRawItems, getCityGroup, lastEntryOf, previsaoAntesFaturar, isIntelbrasItem, isIntelbrasBrand } from './rules.js'
 import LoginScreen from './components/LoginScreen.jsx'
 import UploadPanel from './components/UploadPanel.jsx'
 import Dashboard from './components/Dashboard.jsx'
@@ -42,7 +42,7 @@ import FichaPanel from './components/FichaPanel.jsx'
 // - pula faturado já coberto por solicitação/manual (mesmo código+cidade+qtd e data ~4 dias)
 // - marca como recebido o faturado que a subida de estoque já deu baixa (fatRecebidos)
 const numPedido = s => String(s||'').trim().replace(/^0+/, '')
-function mergeOrdersWithFaturado(baseOrders, faturadoOrders, fatRecebidos = {}) {
+function mergeOrdersWithFaturado(baseOrders, faturadoOrders, fatRecebidos = {}, rawItems = []) {
   if (!faturadoOrders?.length) return baseOrders
   const now = Date.now()
   // Antes a chave era só o nº do pedido: um pedido com 3 itens faturado em NFs separadas,
@@ -60,7 +60,14 @@ function mergeOrdersWithFaturado(baseOrders, faturadoOrders, fatRecebidos = {}) 
     const dup = localOrders.some(o => o.code===f.code && o.cityGroup===f.cityGroup &&
       Number(o.qty)===Number(f.qty) && near(o.date, f.date))
     return !dup
-  }).map(f => fatRecebidos[f.id] ? { ...f, receivedAt: fatRecebidos[f.id], receivedBy: 'Subida de estoque' } : f)
+  }).map(f => {
+    if (!fatRecebidos[f.id]) return f
+    // Marcação de "recebido" contradita pelo ERP (última entrada ANTES da NF) é ignorada:
+    // corrige marcações antigas feitas por subida de estoque que não era essa NF.
+    const ult = lastEntryOf(f.code, f.cityGroup, rawItems)
+    if (ult && f.date && ult < String(f.date).slice(0,10)) return f
+    return { ...f, receivedAt: fatRecebidos[f.id], receivedBy: 'Subida de estoque' }
+  })
   return fat.length ? [...baseOrders, ...fat] : baseOrders
 }
 
@@ -284,13 +291,32 @@ export default function App() {
         // Sem relatório anterior nao ha base de comparacao — nao marca nada.
         let autoReceived = 0
         if (prevItems.length > 0) {
-          const prevByKey = new Map(consolidateRawItems(prevItems).map(i => [`${i.code}__${i.cityGroup}`, i.stock||0]))
-          const newByKey  = new Map(consolidateRawItems(ri).map(i => [`${i.code}__${i.cityGroup}`, i.stock||0]))
+          // Estoque por loja somando cada filial com piso 0: um negativo sendo zerado (ex.: DV -13 → 0)
+          // NÃO é mercadoria chegando — antes isso "recebia" NFs que ainda estavam na estrada.
+          const estoquePorLoja = itens => {
+            const m = new Map()
+            for (const i of itens) {
+              const k = `${i.code}__${getCityGroup(i.empresa)}`
+              m.set(k, (m.get(k) || 0) + Math.max(0, i.stock || 0))
+            }
+            return m
+          }
+          const prevByKey = estoquePorLoja(prevItems)
+          const newByKey  = estoquePorLoja(ri)
+          // Última entrada no ERP (DT Ult Compra) do relatório NOVO. Ela não prova que uma NF
+          // específica chegou (é uma data só por produto), mas se é ANTERIOR à NF/compra prova
+          // que ela ainda NÃO chegou — então a subida de estoque veio de outra coisa.
+          const ultEntrada = new Map(consolidateRawItems(ri).map(i => [`${i.code}__${i.cityGroup}`, i.lastEntry || '']))
+          const semEntradaDesde = (k, data) => {
+            const ult = ultEntrada.get(k)
+            return !!ult && ult >= '2000' && !!data && ult < String(data).slice(0, 10)
+          }
           const agora = new Date().toISOString()
           const currentOrders = getOrders()
           const updatedOrders = currentOrders.map(o => {
             if (o.receivedAt) return o
             const k = `${o.code}__${o.cityGroup}`
+            if (semEntradaDesde(k, o.date)) return o
             const delta  = (newByKey.get(k) ?? 0) - (prevByKey.get(k) ?? 0)
             const minimo = Math.max(1, Math.ceil((o.qty||0) * 0.5))
             if (delta >= minimo) {
@@ -315,6 +341,7 @@ export default function App() {
             .sort((a,b) => String(a.date||'').localeCompare(String(b.date||'')))
           for (const f of pendentes) {
             const k = `${f.code}__${f.cityGroup}`
+            if (semEntradaDesde(k, f.date)) continue
             if (!deltaRest.has(k)) deltaRest.set(k, (newByKey.get(k) ?? 0) - (prevByKey.get(k) ?? 0))
             const minimo = Math.max(1, Math.ceil((f.qty||0) * 0.5))
             if (deltaRest.get(k) >= minimo) {
@@ -389,8 +416,8 @@ export default function App() {
   // Mescla pedidos faturados (Supabase) com sc_orders, deduplicando contra carteira e
   // solicitações/manuais para não descontar o mesmo pedido duas vezes da sugestão.
   const ordersForRules = useMemo(()=>
-    mergeOrdersWithFaturado(orders, faturadoOrders, fatRecebidos)
-  ,[orders,faturadoOrders,fatRecebidos])
+    mergeOrdersWithFaturado(orders, faturadoOrders, fatRecebidos, rawItems)
+  ,[orders,faturadoOrders,fatRecebidos,rawItems])
 
   const tabItems = useMemo(()=>
     processed ? applyRules(rawItems,priceMap,discMap,ordersForRules) : {BELTRAO:[],TOLEDO:[],OUTROS:[],MANUAL:[],SEM_PRECO:[]}
