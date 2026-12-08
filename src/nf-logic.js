@@ -201,6 +201,36 @@ export async function loadSupabasePedidosForStatus() {
     }
   }
 
+  // NFs recentes vinculadas a pedido ANTIGO (data do pedido > 90 dias, ex.: item em backorder
+  // faturado meses depois) ou a pedido com outro status: o filtro acima é pela data do PEDIDO,
+  // então essas NFs ficavam fora do trânsito. A janela aqui é a data da NF.
+  const pedidosVistos = new Set((pedidos||[]).map(p => p.id))
+  const idsFat = new Set(faturadoOrders.map(f => f.id))
+  const nfsPedAntigo = await sbFetchAll(() => sb.from('notas_fiscais')
+    .select('numero, emit_cnpj, loja_cnpj, data_emissao, previsao_chegada, pedido_id, pedidos(numero, previsao_entrega), nf_itens(codigo, quantidade)')
+    .eq('status_vinculo', 'vinculado')
+    .gte('data_emissao', sinceIso)
+    .order('id', { ascending: true }))
+  for (const nf of (nfsPedAntigo||[])) {
+    if (!nf.pedido_id || pedidosVistos.has(nf.pedido_id)) continue
+    const cityGroup = CNPJ_TO_CITYGROUP[normCnpj(nf.loja_cnpj||'')] || ''
+    if (!cityGroup || !nf.nf_itens?.length) continue
+    const previsao = nf.previsao_chegada || nf.pedidos?.previsao_entrega || null
+    if (!emTransito(previsao)) continue
+    const entradaErp = entradaDaNF(nf.emit_cnpj, nf.numero, cityGroup, nf.data_emissao, nf.nf_itens.map(i=>String(i.codigo)))
+    for (const it of nf.nf_itens) {
+      if (!it.codigo || !(it.quantidade > 0)) continue
+      const id = `faturado_nf_${nf.numero}_${it.codigo}`
+      if (idsFat.has(id)) continue
+      faturadoOrders.push({
+        id, code: it.codigo, cityGroup, qty: it.quantidade,
+        arrivalDate: previsao, source: 'faturado', pedido: String(nf.pedidos?.numero||''), nf: String(nf.numero||''),
+        date: nf.data_emissao || null,
+        entradaErp,
+      })
+    }
+  }
+
   _supabasePedidosCodeMap = map
   _supabaseFaturadoOrders = faturadoOrders
   return faturadoOrders
