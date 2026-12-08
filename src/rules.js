@@ -128,6 +128,10 @@ export function orderedInTransit(code, cityGroup, orders, ufOrigem, brand, lastE
         return (now - parseLocalDate(o.date).getTime()) / 86400000 < 30
       }
       if (o.source === 'faturado') {
+        // Integração de entradas do ERP decide quando tem informação (nf-logic.js entradaDaNF):
+        // deu entrada = chegou; não deu = ainda na estrada (a lista de trânsito já limita o prazo)
+        if (o.entradaErp) return false
+        if (o.entradaErp === false) return true
         // NF atrasada continua contando enquanto não houve entrada no ERP desde a emissão
         // (DT Ult Compra anterior à NF = com certeza não chegou). A lista de trânsito já
         // corta em previsão + 15 dias úteis (nf-logic.js).

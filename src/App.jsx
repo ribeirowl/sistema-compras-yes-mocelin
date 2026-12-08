@@ -8,7 +8,7 @@ import {
   getAvailMap, saveAvailMap, getOrders, saveOrders, getDataDate, saveDataDate,
   getUsers, saveUsers, getNotifs, saveNotifs, getFatRecebidos, saveFatRecebidos, getSubs, saveSubs,
 } from './supabase.js'
-import { loadSupabasePedidosForStatus, _supabaseFaturadoOrders } from './nf-logic.js'
+import { loadSupabasePedidosForStatus, _supabaseFaturadoOrders, receberPedidosPelaEntradaErp } from './nf-logic.js'
 import { ColumnPrefsProvider } from './columnPrefs.jsx'
 import { TabIcon, GroupIcon, Bell, UploadSimple, CaretDown, WarningCircle, CloudSlash } from './icons.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
@@ -42,7 +42,9 @@ import FichaPanel from './components/FichaPanel.jsx'
 // - pula faturado já coberto por solicitação/manual (mesmo código+cidade+qtd e data ~4 dias)
 // - marca como recebido o faturado que a subida de estoque já deu baixa (fatRecebidos)
 const numPedido = s => String(s||'').trim().replace(/^0+/, '')
-function mergeOrdersWithFaturado(baseOrders, faturadoOrders, fatRecebidos = {}, rawItems = []) {
+function mergeOrdersWithFaturado(baseOrdersIn, faturadoOrders, fatRecebidos = {}, rawItems = []) {
+  // Pedidos sem NF (manuais/solicitações) com entrada no ERP já contam como recebidos
+  const baseOrders = receberPedidosPelaEntradaErp(baseOrdersIn)
   if (!faturadoOrders?.length) return baseOrders
   const now = Date.now()
   // Antes a chave era só o nº do pedido: um pedido com 3 itens faturado em NFs separadas,
@@ -61,6 +63,9 @@ function mergeOrdersWithFaturado(baseOrders, faturadoOrders, fatRecebidos = {}, 
       Number(o.qty)===Number(f.qty) && near(o.date, f.date))
     return !dup
   }).map(f => {
+    // Entrada no ERP (integração) vale por cima da marcação por subida de estoque
+    if (f.entradaErp) return { ...f, receivedAt: f.entradaErp, receivedBy: 'Entrada no ERP' }
+    if (f.entradaErp === false) return f
     if (!fatRecebidos[f.id]) return f
     // Marcação de "recebido" contradita pelo ERP (última entrada ANTES da NF) é ignorada:
     // corrige marcações antigas feitas por subida de estoque que não era essa NF.
@@ -338,6 +343,8 @@ export default function App() {
           let fatMarcados = 0
           const pendentes = [..._supabaseFaturadoOrders]
             .filter(f => !fatRec[f.id])
+            // NF que a integração de entradas do ERP já decide (entrou / não entrou) não usa a subida de estoque
+            .filter(f => f.entradaErp === undefined || f.entradaErp === null)
             .sort((a,b) => String(a.date||'').localeCompare(String(b.date||'')))
           for (const f of pendentes) {
             const k = `${f.code}__${f.cityGroup}`

@@ -23,7 +23,88 @@ export const CNPJ_TO_CITYGROUP = {
   '35369505000102': 'BELTRAO', // Francisco Beltrão
   '35369505000374': 'TOLEDO',  // Toledo
 }
+// ── Entradas de mercadoria do ERP (integração da Central, servidor 210 → tabela erp_entradas) ──
+// Camada por cima da lógica antiga: quando a integração está ativa, ela decide se uma NF
+// faturada já deu entrada; quando não está (parada, sem cobertura para a data), tudo continua
+// como antes (subida de estoque / DT Ult Compra / previsão).
+// Só é consultada pelo que o sistema já conhece (NFs importadas e pedidos): entradas de itens
+// que não existem aqui (material de uso/estoque interno) simplesmente nunca são procuradas.
+export let _entradasErp = null   // { coberturaDesde, notas: Map, porCodigo: Map } ou null
+const ERP_EMPRESA_CITY = { 1: 'BELTRAO', 2: 'BELTRAO', 3: 'TOLEDO' }
+const raizCnpj = c => normCnpj(c || '').slice(0, 8)        // Intelbras fatura de várias filiais (mesma raiz)
+const numNF    = n => String(n || '').replace(/\D/g, '').replace(/^0+/, '')
+const ERP_MAX_HORAS_SEM_SYNC = 96                            // cobre fim de semana + feriado
+export async function loadEntradasErp() {
+  try {
+    const { data: meta, error } = await sb.from('erp_entradas_meta').select('cobertura_desde, sincronizado_em').maybeSingle()
+    if (error || !meta?.sincronizado_em || !meta.cobertura_desde) return (_entradasErp = null)
+    if ((Date.now() - new Date(meta.sincronizado_em).getTime()) / 36e5 > ERP_MAX_HORAS_SEM_SYNC) return (_entradasErp = null)
+    const desde = new Date(); desde.setDate(desde.getDate() - 120)
+    const rows = await sbFetchAll(() => sb.from('erp_entradas')
+      .select('id, empresa_id, nota, data_entrada, fornecedor_cnpj, itens')
+      .eq('cancelada', false)
+      .gte('data_entrada', isoLocal(desde))
+      .order('id', { ascending: true }))
+    const notas = new Map(), porCodigo = new Map()
+    for (const e of rows) {
+      const cg = ERP_EMPRESA_CITY[e.empresa_id]; if (!cg) continue
+      const k = `${raizCnpj(e.fornecedor_cnpj)}__${numNF(e.nota)}__${cg}`
+      notas.set(k, [...(notas.get(k) || []), e])
+      for (const it of (e.itens || [])) {
+        const kc = `${String(it.codigo)}__${cg}`
+        if (!porCodigo.has(kc)) porCodigo.set(kc, [])
+        porCodigo.get(kc).push({ data: e.data_entrada, qty: Number(it.quantidade) || 0 })
+      }
+    }
+    _entradasErp = { coberturaDesde: meta.cobertura_desde, notas, porCodigo }
+  } catch { _entradasErp = null }
+  return _entradasErp
+}
+
+// A NF (do fornecedor, na loja) deu entrada no ERP?
+//  → data da entrada: deu entrada
+//  → false: integração cobre a data da NF e não há entrada = ainda não chegou
+//  → null: sem informação (integração parada ou NF anterior à cobertura): usar a lógica antiga
+export function entradaDaNF(emitCnpj, numero, cityGroup, dataEmissao, codigos = []) {
+  const E = _entradasErp
+  if (!E) return null
+  const cands = E.notas.get(`${raizCnpj(emitCnpj)}__${numNF(numero)}__${cityGroup}`) || []
+  // Número igual em outra filial do fornecedor: exige ao menos um código em comum
+  const e = cands.find(x => !codigos.length || !(x.itens || []).length ||
+    x.itens.some(i => codigos.includes(String(i.codigo))))
+  if (e) return e.data_entrada
+  const em = String(dataEmissao || '').slice(0, 10)
+  if (!em || em < E.coberturaDesde) return null
+  return false
+}
+
+// Pedidos sem NF (manuais / solicitações): recebido quando entrou no ERP, na loja, o código
+// pedido com data de entrada a partir da data do pedido — ao menos metade da quantidade
+// (mesma régua da subida de estoque). Cada entrada é consumida uma vez, do pedido mais antigo
+// ao mais novo. Só marca recebido; pedido sem entrada segue as regras de prazo de antes.
+export function receberPedidosPelaEntradaErp(orders) {
+  const E = _entradasErp
+  if (!E || !orders?.length) return orders
+  const resto = new Map()   // código__loja → [{data, qty}] ainda não consumidas
+  const out = orders.map(o => o)
+  const idx = orders.map((o, i) => i)
+    .filter(i => { const o = orders[i]; return !o.receivedAt && o.source !== 'carteira' && o.source !== 'faturado' && o.date && String(o.date).slice(0,10) >= E.coberturaDesde })
+    .sort((a, b) => String(orders[a].date).localeCompare(String(orders[b].date)))
+  for (const i of idx) {
+    const o = orders[i], k = `${o.code}__${o.cityGroup}`
+    if (!resto.has(k)) resto.set(k, (E.porCodigo.get(k) || []).map(x => ({ ...x })).sort((a,b)=>a.data.localeCompare(b.data)))
+    const ent = resto.get(k).filter(x => x.qty > 0 && x.data >= String(o.date).slice(0,10))
+    const total = ent.reduce((s, x) => s + x.qty, 0)
+    if (total < Math.max(1, Math.ceil((o.qty || 0) * 0.5))) continue
+    let falta = o.qty || 0
+    for (const x of ent) { const u = Math.min(x.qty, falta); x.qty -= u; falta -= u; if (falta <= 0) break }
+    out[i] = { ...o, receivedAt: ent[0].data, receivedBy: 'Entrada no ERP' }
+  }
+  return out
+}
+
 export async function loadSupabasePedidosForStatus() {
+  await loadEntradasErp()
   const since = new Date(); since.setDate(since.getDate() - 90)
   const sinceIso = since.toISOString().slice(0,10)
   const map = new Map()
@@ -33,7 +114,7 @@ export async function loadSupabasePedidosForStatus() {
   // Pedidos mais recentes primeiro; status pendente tem prioridade sobre faturado
   const STATUS_PRIORITY = { aguardando: 0, parcial: 1, faturado: 2 }
   const pedidos = await sbFetchAll(() => sb.from('pedidos')
-    .select('id, numero, status, loja_cnpj, data_pedido, previsao_entrega, pedido_itens(codigo, quantidade), notas_fiscais(numero, data_emissao, previsao_chegada, nf_itens(codigo, quantidade))')
+    .select('id, numero, status, loja_cnpj, data_pedido, previsao_entrega, pedido_itens(codigo, quantidade), notas_fiscais(numero, emit_cnpj, data_emissao, previsao_chegada, nf_itens(codigo, quantidade))')
     .in('status', ['aguardando','parcial','faturado'])
     .gte('data_pedido', sinceIso)
     .order('id', { ascending: true }))
@@ -64,6 +145,7 @@ export async function loadSupabasePedidosForStatus() {
       for (const nf of nfs) {
         const previsao = nf.previsao_chegada || p.previsao_entrega || null
         if (!emTransito(previsao)) continue
+        const entradaErp = entradaDaNF(nf.emit_cnpj, nf.numero, cityGroup, nf.data_emissao, nf.nf_itens.map(i=>String(i.codigo)))
         for (const it of nf.nf_itens) {
           if (!it.codigo || !(it.quantidade > 0)) continue
           faturadoOrders.push({
@@ -71,6 +153,7 @@ export async function loadSupabasePedidosForStatus() {
             code: it.codigo, cityGroup, qty: it.quantidade,
             arrivalDate: previsao, source: 'faturado', pedido: String(p.numero||''), nf: String(nf.numero||''),
             date: nf.data_emissao || faturadoEm || p.data_pedido || null,
+            entradaErp,
           })
         }
       }
@@ -90,7 +173,7 @@ export async function loadSupabasePedidosForStatus() {
 
   // NFs sem pedido vinculado — também geram previsão de chegada
   const nfsSemPedido = await sbFetchAll(() => sb.from('notas_fiscais')
-    .select('numero, loja_cnpj, data_emissao, previsao_chegada, nf_itens(codigo, quantidade)')
+    .select('numero, emit_cnpj, loja_cnpj, data_emissao, previsao_chegada, nf_itens(codigo, quantidade)')
     .eq('status_vinculo', 'sem_pedido')
     .gte('data_emissao', sinceIso)
     .order('id', { ascending: true }))
@@ -104,6 +187,7 @@ export async function loadSupabasePedidosForStatus() {
     }
     // Desconto: NF sem pedido ainda em trânsito (com a mesma tolerância dos demais)
     if (emTransito(nf.previsao_chegada)) {
+      const entradaErp = entradaDaNF(nf.emit_cnpj, nf.numero, cityGroup, nf.data_emissao, (nf.nf_itens||[]).map(i=>String(i.codigo)))
       for (const it of (nf.nf_itens||[])) {
         if (!it.codigo || !(it.quantidade > 0)) continue
         faturadoOrders.push({
@@ -111,6 +195,7 @@ export async function loadSupabasePedidosForStatus() {
           code: it.codigo, cityGroup, qty: it.quantidade,
           arrivalDate: nf.previsao_chegada, source: 'faturado', pedido: `NF${nf.numero}`, nf: String(nf.numero||''),
           date: nf.data_emissao || null,
+          entradaErp,
         })
       }
     }
@@ -119,6 +204,43 @@ export async function loadSupabasePedidosForStatus() {
   _supabasePedidosCodeMap = map
   _supabaseFaturadoOrders = faturadoOrders
   return faturadoOrders
+}
+
+// Dias úteis recentes sem NF da Intelbras no sistema, por loja.
+// A importação é diária (arquivo de faturamento do dia anterior): se um dia é pulado, as NFs
+// dele nunca entram, não descontam da sugestão e o item é comprado de novo. Foi o que houve
+// com 30/11/2026 (27 NFs). Este aviso mostra o buraco para importar o arquivo daquele dia.
+const INTELBRAS_CNPJ = '82901000000127'
+export async function diasSemNFIntelbras(diasUteis = 15) {
+  const hoje = new Date(); hoje.setHours(0,0,0,0)
+  const dias = []
+  const d = new Date(hoje)
+  while (dias.length < diasUteis) {
+    d.setDate(d.getDate() - 1)
+    // Feriados nacionais fixos: a Intelbras não fatura, não é buraco de importação
+    const feriado = ['01-01','04-21','05-01','09-07','10-12','11-02','11-15','11-20','12-25'].includes(isoLocal(d).slice(5))
+    if (d.getDay() !== 0 && d.getDay() !== 6 && !feriado) dias.push(isoLocal(d))
+  }
+  const desde = dias[dias.length - 1]
+  const nfs = await sbFetchAll(() => sb.from('notas_fiscais')
+    .select('id, loja_cnpj, data_emissao')
+    .eq('emit_cnpj', INTELBRAS_CNPJ)
+    .gte('data_emissao', desde)
+    .order('id', { ascending: true }))
+  const tem = new Set(nfs.map(n => `${normCnpj(n.loja_cnpj)}__${String(n.data_emissao).slice(0,10)}`))
+  // Último dia útil (ontem) ainda pode não ter sido importado hoje cedo: não acusa
+  const ontem = dias[0]
+  const faltas = []
+  for (const [cnpj, cityGroup] of Object.entries(CNPJ_TO_CITYGROUP)) {
+    for (const dia of dias) {
+      if (dia === ontem) continue
+      if (!tem.has(`${cnpj}__${dia}`)) faltas.push({ dia, cityGroup })
+    }
+  }
+  // Agrupa por dia: [{dia, lojas:['BELTRAO','TOLEDO']}] do mais antigo ao mais novo
+  const porDia = new Map()
+  for (const f of faltas) porDia.set(f.dia, [...(porDia.get(f.dia) || []), f.cityGroup])
+  return [...porDia.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([dia, lojas]) => ({ dia, lojas }))
 }
 
 // CNPJ de fornecedores conhecidos → UF (fallback quando XML não traz enderEmit)

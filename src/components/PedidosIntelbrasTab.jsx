@@ -3,7 +3,7 @@ import * as XLSX from 'xlsx'
 import { sb, sbFetchAll, getHistory, saveHistory, getFullPriceMap } from '../supabase.js'
 import { todayStr, addBizDays } from '../utils.js'
 import { UF_DAYS } from '../constants.js'
-import { loadSupabasePedidosForStatus, calcPrevisaoChegada, checkFaturamentoParcial, aplicarFaturamentoParcial } from '../nf-logic.js'
+import { loadSupabasePedidosForStatus, calcPrevisaoChegada, checkFaturamentoParcial, aplicarFaturamentoParcial, diasSemNFIntelbras } from '../nf-logic.js'
 import { LOJAS, lojaNome, fmtCents } from '../constants.js'
 
 // Known CNPJ → loja mapping (full CNPJ and Intelbras portal customer codes)
@@ -324,6 +324,11 @@ export default function PedidosIntelbrasTab({ userName, rawItems, priceMap, orde
     finally { setLoading(false) }
   }
 
+  // Dias úteis sem NF Intelbras importada (buraco na importação diária)
+  const [diasSemNF, setDiasSemNF] = useState([])
+  const checaDiasSemNF = () => diasSemNFIntelbras().then(setDiasSemNF).catch(()=>{})
+  useEffect(() => { checaDiasSemNF() }, [])
+
   useEffect(() => { load() }, [lojaFilt, statusFilt])
   useEffect(() => { const t=setTimeout(()=>load(),350); return ()=>clearTimeout(t) }, [search])
 
@@ -466,7 +471,7 @@ export default function PedidosIntelbrasTab({ userName, rawItems, priceMap, orde
     } catch(err) {
       setImportMsg({type:'error', text:'Erro NF: '+err.message})
     } finally {
-      setImportingNF(false)
+      setImportingNF(false); checaDiasSemNF()
       if (nfFileRef.current) nfFileRef.current.value=''
     }
   }
@@ -647,6 +652,15 @@ export default function PedidosIntelbrasTab({ userName, rawItems, priceMap, orde
           </div>
         </div>
       </div>
+
+      {diasSemNF.length > 0 && (
+        <div style={{background:'var(--warning-bg, #fff7e6)',border:'1px solid var(--warning, #d48806)',borderRadius:'var(--r)',
+          padding:'10px 16px',fontSize:13,color:'var(--warning, #ad6800)'}}>
+          <b>Dias sem NF da Intelbras no sistema:</b>{' '}
+          {diasSemNF.map(d => `${d.dia.slice(8,10)}/${d.dia.slice(5,7)} (${d.lojas.map(l=>l==='BELTRAO'?'FB':'Toledo').join(' e ')})`).join(', ')}.
+          {' '}As NFs desses dias não descontam da sugestão de compra. Importe o arquivo de faturamento desses dias.
+        </div>
+      )}
 
       {importMsg && (
         <div style={{

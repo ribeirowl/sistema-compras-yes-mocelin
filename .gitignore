@@ -6,3 +6,7 @@ dist/
 
 # Base de conhecimento da IA (informação interna da Yes): fica só no Supabase, não no GitHub público
 supabase/functions/analise-ia/conhecimento.ts
+
+# Integração de entradas (servidor 210): config tem o segredo de gravação
+scripts/sync-entradas-erp.config.json
+scripts/*.log
