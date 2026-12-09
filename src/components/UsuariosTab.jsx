@@ -1,6 +1,7 @@
 import { useState } from 'react'
+import AcessosEmail from './AcessosEmail.jsx'
 
-export default function UsuariosTab({ users, onUpdateUsers }) {
+export default function UsuariosTab({ users, onUpdateUsers, role }) {
   const EMPTY_USER = { id:'', username:'', password:'', name:'', whatsapp:'', role:'SELLER', active:true }
   const [form,    setForm]    = useState(null)
   const [errors,  setErrors]  = useState({})
@@ -60,9 +61,10 @@ export default function UsuariosTab({ users, onUpdateUsers }) {
 
   return (
     <div style={{padding:24}}>
+      {role==='GABRIEL' && <AcessosEmail usuariosAntigos={users}/>}
       <div className="page-header">
         <div>
-          <h2 className="page-title">Usuários</h2>
+          <h2 className="page-title">Usuários (login antigo)</h2>
           <p className="page-subtitle">{users.length} cadastrado(s)</p>
         </div>
         <button className="btn btn-yellow" onClick={openNew}>+ Novo Vendedor</button>

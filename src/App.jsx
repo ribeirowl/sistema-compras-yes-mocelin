@@ -7,6 +7,7 @@ import {
   getHistory, saveHistory, getRequests, saveRequests, getTransfers, saveTransfers, getOverrides, saveOverrides,
   getAvailMap, saveAvailMap, getOrders, saveOrders, getDataDate, saveDataDate,
   getUsers, saveUsers, getNotifs, saveNotifs, getFatRecebidos, saveFatRecebidos, getSubs, saveSubs,
+  sairDoAuth,
 } from './supabase.js'
 import { loadSupabasePedidosForStatus, _supabaseFaturadoOrders, receberPedidosPelaEntradaErp } from './nf-logic.js'
 import { ColumnPrefsProvider } from './columnPrefs.jsx'
@@ -217,8 +218,9 @@ export default function App() {
     setRole(r); setUserName(n)
     if (r==='SELLER') setActiveTab('pedidos')
   }
-  const handleLogout = () => {
+  const handleLogout = async () => {
     sessionStorage.clear()
+    await sairDoAuth()
     window.location.href = '/'
   }
 
@@ -590,7 +592,7 @@ export default function App() {
     if (activeTab==='pedidos')
       return <PedidosTab purchaseHistory={purchaseHistory} productOverrides={productOverrides} rawItems={rawItems} priceMap={priceMap} purchaseRequests={purchaseRequests} availMap={availMap} orders={orders}/>
     if (activeTab==='usuarios')
-      return <UsuariosTab users={users} onUpdateUsers={u=>{setUsers(u);saveUsers(u)}}/>
+      return <UsuariosTab users={users} onUpdateUsers={u=>{setUsers(u);saveUsers(u)}} role={role}/>
     if (activeTab==='pedidos-intelbras')
       return <PedidosIntelbrasTab userName={userName} rawItems={rawItems} priceMap={priceMap}
         orders={orders} onUpdateOrders={updated=>{setOrders(updated);saveOrders(updated)}}

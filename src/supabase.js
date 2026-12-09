@@ -254,3 +254,48 @@ export async function dbVincularManual(nfId, pedidoId) {
     .eq('id', pedidoId)
   await sb.from('vinculo_log').insert({ nf_id:nfId, pedido_id:pedidoId, evento:'confirmado', detalhe:'Vínculo manual pelo usuário' })
 }
+
+// ── Login pelo Supabase Auth (e-mail da empresa) ──
+// Convive com o login antigo (usuário e senha da lista sc_users) até a virada. O papel vem da
+// tabela perfis, protegida por RLS: quem não tem perfil ativo não vê nada no banco.
+
+/** Perfil de quem está logado no Auth, ou null (sem sessão, sem perfil ou inativo). */
+export async function perfilAtual() {
+  const { data: { session } } = await sb.auth.getSession()
+  if (!session) return null
+  const { data, error } = await sb.from('perfis')
+    .select('user_id, email, usuario, nome, papel, ativo, trocar_senha')
+    .eq('user_id', session.user.id).maybeSingle()
+  if (error || !data || !data.ativo) return null
+  return data
+}
+
+/** Entra com e-mail e senha. Devolve o perfil ou lança um erro com mensagem para a tela. */
+export async function entrarComEmail(email, senha) {
+  const { error } = await sb.auth.signInWithPassword({ email: email.trim().toLowerCase(), password: senha })
+  if (error) throw new Error(/invalid/i.test(error.message) ? 'E-mail ou senha inválidos' : 'Não foi possível entrar agora. Tente de novo.')
+  const perfil = await perfilAtual()
+  if (!perfil) { await sb.auth.signOut(); throw new Error('Este acesso está desativado ou ainda não foi liberado. Fale com o Gabriel.') }
+  return perfil
+}
+
+/** Primeiro acesso: troca a senha temporária pela da pessoa. */
+export async function definirSenha(nova) {
+  const { error } = await sb.auth.updateUser({ password: nova })
+  if (error) throw new Error(/should be different/i.test(error.message) ? 'A senha nova precisa ser diferente da temporária.' : error.message)
+  await sb.rpc('senha_trocada')
+}
+
+export async function sairDoAuth() { try { await sb.auth.signOut() } catch {} }
+
+/** Administração dos acessos (só o papel GABRIEL; a função confere no servidor). */
+export async function adminUsuarios(acao, dados = {}) {
+  const { data, error } = await sb.functions.invoke('admin-usuarios', { body: { acao, ...dados } })
+  if (error) {
+    let msg = error.message
+    try { msg = (await error.context.json()).erro || msg } catch {}
+    throw new Error(msg)
+  }
+  if (data?.erro) throw new Error(data.erro)
+  return data
+}
