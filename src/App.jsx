@@ -37,6 +37,7 @@ import NFeTab from './components/NFeTab.jsx'
 import PedidosIntelbrasTab from './components/PedidosIntelbrasTab.jsx'
 import RelatoriosTab from './components/RelatoriosTab.jsx'
 import FichaPanel from './components/FichaPanel.jsx'
+import { NatalLuzes, NatalFundo, NatalGorro } from './components/NatalDecor.jsx'
 
 // Mescla ordens faturadas (Supabase) com sc_orders evitando desconto em dobro:
 // - pula faturado já coberto por carteira ativa (mesmo nº de pedido E mesmo item/loja)
@@ -657,6 +658,7 @@ export default function App() {
             {/* Logo oficial da Yes Mocelin — versão branca, para contraste sobre a barra amarela */}
             <img src={`${import.meta.env.BASE_URL}logo-yes-mocelin-barra-branca.png`} alt="Yes Mocelin" className="bar-logo"/>
             <span className="bar-brand-sub">Compras</span>
+            <NatalGorro/>
           </div>
 
           {(processed || role==='SELLER')&&!showUploadPanel&&(
@@ -762,7 +764,9 @@ export default function App() {
             </div>
           </div>
         </div>
+        <NatalLuzes/>
       </header>
+      <NatalFundo/>
 
       <div className="main-layout">
         <main className="content">

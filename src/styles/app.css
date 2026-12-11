@@ -1056,3 +1056,21 @@ button.bar-alert{cursor:pointer}
 .ia-msg.erro{color:var(--danger-ink)}
 .ia-input{display:flex;gap:8px}
 .ia-input input{flex:1}
+
+/* ═══ NATAL (componente NatalDecor — some sozinho depois de 18/12) ═══ */
+.natal-luzes{position:absolute;left:0;right:0;bottom:-14px;height:18px;pointer-events:none;z-index:101}
+.natal-fio{position:absolute;inset:0 0 auto 0;width:100%;height:14px}
+.natal-lampada{position:absolute;top:6px;width:7px;height:11px;margin-left:-3.5px;border-radius:50% 50% 45% 45%;
+  background:var(--c);box-shadow:0 0 6px 2px var(--c);animation:natal-piscar 1.5s ease-in-out infinite}
+.natal-lampada::before{content:'';position:absolute;top:-3px;left:1.5px;width:4px;height:3px;background:#3a3a3a;border-radius:1px}
+@keyframes natal-piscar{0%,100%{opacity:1;filter:brightness(1.1)}50%{opacity:.35;box-shadow:none}}
+.natal-neve{position:fixed;inset:0;pointer-events:none;z-index:90;overflow:hidden}
+.natal-neve span{position:absolute;top:-12px;border-radius:50%;background:#dbe9f7;box-shadow:0 0 2px 1px rgba(90,120,160,.45);
+  animation:natal-cair linear infinite}
+@keyframes natal-cair{to{transform:translate(var(--drift),105vh)}}
+.natal-faixa{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:95;
+  background:linear-gradient(90deg,#b71c1c,#c62828);color:#fff;font-weight:600;font-size:13px;
+  padding:7px 18px;border-radius:20px;box-shadow:0 4px 14px rgba(0,0,0,.25);border:2px dashed #fdd835;pointer-events:none}
+.natal-gorro{font-size:20px;margin-left:-4px;line-height:1}
+@media (prefers-reduced-motion:reduce){.natal-lampada,.natal-neve span{animation:none}.natal-neve{display:none}}
+@media print{.natal-luzes,.natal-neve,.natal-faixa,.natal-gorro{display:none!important}}
