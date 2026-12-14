@@ -656,9 +656,9 @@ export default function PedidosIntelbrasTab({ userName, rawItems, priceMap, orde
       {diasSemNF.length > 0 && (
         <div style={{background:'var(--warning-bg, #fff7e6)',border:'1px solid var(--warning, #d48806)',borderRadius:'var(--r)',
           padding:'10px 16px',fontSize:13,color:'var(--warning, #ad6800)'}}>
-          <b>Dias sem NF da Intelbras no sistema:</b>{' '}
-          {diasSemNF.map(d => `${d.dia.slice(8,10)}/${d.dia.slice(5,7)} (${d.lojas.map(l=>l==='BELTRAO'?'FB':'Toledo').join(' e ')})`).join(', ')}.
-          {' '}As NFs desses dias não descontam da sugestão de compra. Importe o arquivo de faturamento desses dias.
+          <b>Muitos dias sem NF da Intelbras no sistema:</b>{' '}
+          {diasSemNF.map(a => { const f = d=>`${d.slice(8,10)}/${d.slice(5,7)}`; return `${a.cityGroup==='BELTRAO'?'FB/DV':'Toledo'}: ${a.dias} dias úteis seguidos (${f(a.de)} a ${f(a.ate)})` }).join(' · ')}.
+          {' '}Se houve faturamento nesses dias, importe o arquivo; se não houve, pode ignorar.
         </div>
       )}
 

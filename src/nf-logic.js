@@ -239,38 +239,39 @@ export async function loadSupabasePedidosForStatus() {
 // Dias úteis recentes sem NF da Intelbras no sistema, por loja.
 // A importação é diária (arquivo de faturamento do dia anterior): se um dia é pulado, as NFs
 // dele nunca entram, não descontam da sugestão e o item é comprado de novo. Foi o que houve
-// com 30/11/2026 (27 NFs). Este aviso mostra o buraco para importar o arquivo daquele dia.
-const INTELBRAS_CNPJ = '82901000000127'
-export async function diasSemNFIntelbras(diasUteis = 15) {
+// com 30/11/2026 (27 NFs). Mas a Intelbras não fatura todo dia para toda loja, então um dia
+// sem NF é normal: só avisa quando a loja fica DIAS_SEM_NF_ALERTA dias úteis seguidos sem nenhuma.
+const INTELBRAS_RAIZ = '82901000'
+const DIAS_SEM_NF_ALERTA = 7
+export async function diasSemNFIntelbras(diasUteis = 20) {
   const hoje = new Date(); hoje.setHours(0,0,0,0)
   const dias = []
   const d = new Date(hoje)
   while (dias.length < diasUteis) {
     d.setDate(d.getDate() - 1)
-    // Feriados nacionais fixos: a Intelbras não fatura, não é buraco de importação
+    // Feriados nacionais fixos: a Intelbras não fatura
     const feriado = ['01-01','04-21','05-01','09-07','10-12','11-02','11-15','11-20','12-25'].includes(isoLocal(d).slice(5))
     if (d.getDay() !== 0 && d.getDay() !== 6 && !feriado) dias.push(isoLocal(d))
   }
   const desde = dias[dias.length - 1]
   const nfs = await sbFetchAll(() => sb.from('notas_fiscais')
     .select('id, loja_cnpj, data_emissao')
-    .eq('emit_cnpj', INTELBRAS_CNPJ)
+    .like('emit_cnpj', `${INTELBRAS_RAIZ}%`)          // todas as filiais da Intelbras
     .gte('data_emissao', desde)
     .order('id', { ascending: true }))
-  const tem = new Set(nfs.map(n => `${normCnpj(n.loja_cnpj)}__${String(n.data_emissao).slice(0,10)}`))
-  // Último dia útil (ontem) ainda pode não ter sido importado hoje cedo: não acusa
-  const ontem = dias[0]
-  const faltas = []
-  for (const [cnpj, cityGroup] of Object.entries(CNPJ_TO_CITYGROUP)) {
-    for (const dia of dias) {
-      if (dia === ontem) continue
-      if (!tem.has(`${cnpj}__${dia}`)) faltas.push({ dia, cityGroup })
-    }
+  const tem = new Set(nfs.map(n => `${CNPJ_TO_CITYGROUP[normCnpj(n.loja_cnpj)] || ''}__${String(n.data_emissao).slice(0,10)}`))
+  // Último dia útil (ontem) ainda pode não ter sido importado hoje cedo: não entra na conta
+  const cronologico = dias.slice(1).reverse()
+  const lojas = [...new Set(Object.values(CNPJ_TO_CITYGROUP))]
+  const alertas = []
+  for (const cityGroup of lojas) {
+    let seq = []
+    const fecha = () => { if (seq.length >= DIAS_SEM_NF_ALERTA) alertas.push({ cityGroup, de: seq[0], ate: seq[seq.length-1], dias: seq.length }); seq = [] }
+    for (const dia of cronologico) { if (tem.has(`${cityGroup}__${dia}`)) fecha(); else seq.push(dia) }
+    fecha()
   }
-  // Agrupa por dia: [{dia, lojas:['BELTRAO','TOLEDO']}] do mais antigo ao mais novo
-  const porDia = new Map()
-  for (const f of faltas) porDia.set(f.dia, [...(porDia.get(f.dia) || []), f.cityGroup])
-  return [...porDia.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([dia, lojas]) => ({ dia, lojas }))
+  // [{cityGroup, de, ate, dias}] — períodos de DIAS_SEM_NF_ALERTA+ dias úteis seguidos sem NF
+  return alertas.sort((x,y)=>x.de.localeCompare(y.de))
 }
 
 // CNPJ de fornecedores conhecidos → UF (fallback quando XML não traz enderEmit)
